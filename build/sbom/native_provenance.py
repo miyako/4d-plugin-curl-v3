@@ -39,11 +39,25 @@ TARGETS = {
 }
 
 
-def verify_producer_run(run, jobs, repository, branch, role):
+def verify_producer_run(run, jobs, repository, branch, role, contains=None):
+    """Verify a reused native producer run.
+
+    The producer must come from the same repository, the native trace workflow and
+    an explicit dispatch. It must also be on the consuming branch, or, when the
+    caller passes ``contains``, built from a commit that ``contains(head_sha)``
+    confirms is already in the consuming commit's history (for example a pinned
+    run from a feature branch that has since been merged). The returned record
+    always carries the producer's own branch, so recorded provenance is unchanged.
+    """
+    head_sha = run.get("head_sha")
     if (run["head_repository"]["full_name"] != repository
-            or run["head_branch"] != branch
             or run["path"] != ".github/workflows/native-trace.yml"
             or run["event"] != "workflow_dispatch"):
+        raise ValueError("Source producer must be an explicit same-repository/branch native run")
+    if run["head_branch"] != branch and not (
+            contains is not None
+            and isinstance(head_sha, str) and re.fullmatch(r"[0-9a-f]{40}", head_sha)
+            and contains(head_sha) is True):
         raise ValueError("Source producer must be an explicit same-repository/branch native run")
     if jobs["total_count"] > 100 or len(jobs["jobs"]) != jobs["total_count"]:
         raise ValueError("Source producer jobs require complete bounded enumeration")
