@@ -224,10 +224,15 @@ jobs:
                   "Accept": "application/vnd.github+json"})
               with urllib.request.urlopen(request) as response:
                   return json.load(response)
+          def contains(sha):
+              # the producer commit must already be in this build commit's history
+              compare = get("/compare/" + sha + "..." + os.environ["GITHUB_SHA"])
+              return (compare.get("status") in ("ahead", "identical")
+                      and compare.get("behind_by") == 0)
           record = verify_producer_run(
               get("/actions/runs/" + identifier),
               get("/actions/runs/" + identifier + "/jobs?per_page=100&filter=all"),
-              os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_REF_NAME"], "inventory")
+              os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_REF_NAME"], "inventory", contains)
           (Path(os.environ["RUNNER_TEMP"]) / "candidate-inventory-acquisition.json").write_text(
               json.dumps(record, indent=2))
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -258,6 +263,11 @@ jobs:
                   "Accept": "application/vnd.github+json"})
               with urllib.request.urlopen(request) as response:
                   return json.load(response)
+          def contains(sha):
+              # the producer commit must already be in this build commit's history
+              compare = get("/compare/" + sha + "..." + os.environ["GITHUB_SHA"])
+              return (compare.get("status") in ("ahead", "identical")
+                      and compare.get("behind_by") == 0)
           records = {}
           for role, name in (("curl", "curl"), ("nghttp3", "http"),
                              ("libiconv", "iconv"), ("libproxy", "proxy")):
@@ -267,7 +277,7 @@ jobs:
               records[role] = verify_producer_run(
                   get("/actions/runs/" + identifier),
                   get("/actions/runs/" + identifier + "/jobs?per_page=100&filter=all"),
-                  os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_REF_NAME"], role)
+                  os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_REF_NAME"], role, contains)
               if records[role] != original[role]:
                   raise ValueError("Original source producer identity/attempt changed")
               with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
@@ -279,7 +289,7 @@ jobs:
               records["providers"] = verify_producer_run(
                   get("/actions/runs/" + identifier),
                   get("/actions/runs/" + identifier + "/jobs?per_page=100&filter=all"),
-                  os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_REF_NAME"], "providers")
+                  os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_REF_NAME"], "providers", contains)
           (root / "candidate-source-acquisition.json").write_text(json.dumps(records, indent=2))
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         if: ${{ inputs.native-candidate-plugin-only && inputs.native-materials-provider-run != '' }}
