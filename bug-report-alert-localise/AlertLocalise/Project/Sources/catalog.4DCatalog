@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE base SYSTEM "http://www.4d.com/dtd/2007/base.dtd" >
+<base name="Repro" uuid="B0000000000000000000000000000E01" collation_locale="en">
+	<schema name="DEFAULT_SCHEMA"/>
+	<table name="Sample" uuid="A0000000000000000000000000000E01" id="1">
+		<field name="ID" uuid="F0000000000000000000000000000E01" type="4" unique="true" autosequence="true" not_null="true" id="1"/>
+		<field name="value" uuid="F0000000000000000000000000000E02" type="4" id="2"/>
+		<primary_key field_name="ID" field_uuid="F0000000000000000000000000000E01"/>
+	</table>
+	<index kind="regular" unique_keys="true" uuid="C0000000000000000000000000000E01" type="7">
+		<field_ref uuid="F0000000000000000000000000000E01" name="ID">
+			<table_ref uuid="A0000000000000000000000000000E01" name="Sample"/>
+		</field_ref>
+	</index>
+	<base_extra>
+		<journal_file journal_file_enabled="false"/>
+	</base_extra>
+</base>

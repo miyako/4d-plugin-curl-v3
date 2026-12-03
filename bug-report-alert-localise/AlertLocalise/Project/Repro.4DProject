@@ -1,0 +1,4 @@
+{
+  "$comment": "Minimal reproduction project: replace the Sample table and the cases in Repro",
+  "compatibilityVersion": 2100
+}
