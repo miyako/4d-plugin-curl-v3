@@ -315,6 +315,38 @@ class NativeProvenanceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "complete bounded enumeration"):
             native_provenance.verify_producer_run(run, jobs, "owner/repo", "candidate", "curl")
 
+    def test_source_reuse_accepts_other_branch_only_when_contained_in_history(self):
+        run = {"id": 1, "head_sha": "1" * 40, "head_repository": {"full_name": "owner/repo"},
+               "head_branch": "feature", "path": ".github/workflows/native-trace.yml",
+               "event": "workflow_dispatch"}
+        jobs = {"total_count": 1, "jobs": [{"id": 1, "name": "curl-source / inventory",
+                                            "run_attempt": 1, "conclusion": "success"}]}
+        with self.assertRaisesRegex(ValueError, "same-repository/branch"):
+            native_provenance.verify_producer_run(run, jobs, "owner/repo", "main", "inventory")
+        with self.assertRaisesRegex(ValueError, "same-repository/branch"):
+            native_provenance.verify_producer_run(
+                run, jobs, "owner/repo", "main", "inventory", contains=lambda sha: False)
+        with self.assertRaisesRegex(ValueError, "same-repository/branch"):
+            native_provenance.verify_producer_run(
+                run, jobs, "owner/repo", "main", "inventory", contains=lambda sha: "yes")
+        seen = []
+        result = native_provenance.verify_producer_run(
+            run, jobs, "owner/repo", "main", "inventory",
+            contains=lambda sha: seen.append(sha) or True)
+        self.assertEqual(seen, ["1" * 40])
+        self.assertEqual(result["run"]["head_branch"], "feature")
+        with self.assertRaisesRegex(ValueError, "same-repository/branch"):
+            native_provenance.verify_producer_run(
+                dict(run, head_sha="not-a-sha"), jobs, "owner/repo", "main", "inventory",
+                contains=lambda sha: True)
+        with self.assertRaisesRegex(ValueError, "same-repository/branch"):
+            native_provenance.verify_producer_run(
+                run, jobs, "other/repo", "main", "inventory", contains=lambda sha: True)
+        with self.assertRaisesRegex(ValueError, "same-repository/branch"):
+            native_provenance.verify_producer_run(
+                dict(run, event="push"), jobs, "owner/repo", "main", "inventory",
+                contains=lambda sha: True)
+
     def test_proxy_reuse_requires_all_exact_target_jobs_and_latest_success(self):
         run = {"id": 1, "head_sha": "1" * 40, "head_repository": {"full_name": "owner/repo"},
                "head_branch": "candidate", "path": ".github/workflows/native-trace.yml",
