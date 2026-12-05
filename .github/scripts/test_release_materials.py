@@ -29,8 +29,17 @@ class SigningBindingTests(unittest.TestCase):
 
     def test_signature_only_derivation_preserves_original_record_and_source_identity(self):
         original = self.evidence.read_bytes()
+        real_digest = release.digest
+
+        # The workflow runs this suite on Linux as well, where /usr/bin/codesign
+        # does not exist. The signature tooling is mocked here, so substitute a
+        # stable digest for the one host binary the derivation would hash.
+        def digest(path):
+            return "0" * 64 if str(path) == "/usr/bin/codesign" else real_digest(path)
+
         with patch.object(release.subprocess, "run") as verify, patch.object(
-                release, "normalized_code", return_value="same-code"):
+                release, "normalized_code", return_value="same-code"), patch.object(
+                release, "digest", side_effect=digest):
             result = release.rebind(self.unsigned, self.signed, self.evidence, self.output)
         self.assertEqual(self.evidence.read_bytes(), original)
         self.assertEqual(result["originalSourceBuild"], self.record["originalSourceBuild"])

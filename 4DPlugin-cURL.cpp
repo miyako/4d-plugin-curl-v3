@@ -3021,7 +3021,15 @@ void cURL_FTP(PA_PluginParameters params, curl_ftp_command_t commandType) {
         }
             break;
         case curl_ftp_command_Receive:
-            Param3.toParamAtIndex(pParams, 2);
+            /*
+             do not use C_BLOB::toParamAtIndex() here: it calls PA_DisposeHandle()
+             on the handle currently held by the caller's BLOB variable. 4D still
+             owns that handle, so the 2nd call with the same variable (whose handle
+             was set by the 1st call) frees memory 4D later frees/uses again -> crash.
+             PA_SetBlobParameter is what _cURL uses for its response BLOB.
+             an empty response yields a NULL handle, i.e. an empty BLOB.
+             */
+            PA_SetBlobParameter(params, 2, (void *)Param3.getBytesPtr(), Param3.getBytesLength());
             break;
         case curl_ftp_command_Delete:
             curl_slist_free_all(h);
