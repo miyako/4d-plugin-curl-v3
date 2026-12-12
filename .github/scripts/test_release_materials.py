@@ -91,6 +91,44 @@ class ReleasePipelineTests(unittest.TestCase):
         self.assertLess(workflow.index("release_materials.py finalize"),
                         workflow.index("  publish:"))
 
+    def test_release_uses_verified_windows_handoff_before_macos_signing(self):
+        workflow = (release.ROOT / ".github/workflows/release.yml").read_text()
+        stage = workflow.split("  stage-windows-canary:", 1)[1].split("  build-macos:", 1)[0]
+        self.assertNotIn("if: ${{ inputs.windows-signing-canary }}", stage)
+        mac = workflow.split("  build-macos:", 1)[1].split("  publish:", 1)[0]
+        self.assertIn("needs: [version, source-native, verify-windows-canary]", mac)
+        self.assertIn("--evidence verified-windows/build-evidence.json", mac)
+        self.assertLess(mac.index("verify_windows_handoff.py"), mac.index("release_materials.py install-windows"))
+        self.assertLess(mac.index("release_materials.py install-windows"), mac.index("name: codesign"))
+        self.assertLess(mac.index("xcrun stapler staple"), mac.index("compare-containers"))
+        self.assertLess(mac.index("compare-containers"), mac.index("release_materials.py finalize"))
+
+
+class BundleContentTests(unittest.TestCase):
+    def test_files_modes_symlinks_and_empty_directories_are_compared(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            first, second = root / "first", root / "second"
+            for bundle in (first, second):
+                (bundle / "Contents" / "empty").mkdir(parents=True)
+                (bundle / "Contents" / "binary").write_bytes(b"binary")
+                (bundle / "Contents" / "binary").chmod(0o644)
+                (bundle / "Contents" / "link").symlink_to("binary")
+            self.assertEqual(release.bundle_contents(first), release.bundle_contents(second))
+            (second / "Contents" / "binary").write_bytes(b"changed")
+            self.assertNotEqual(release.bundle_contents(first), release.bundle_contents(second))
+            (second / "Contents" / "binary").write_bytes(b"binary")
+            (second / "Contents" / "binary").chmod(0o755)
+            self.assertNotEqual(release.bundle_contents(first), release.bundle_contents(second))
+            (second / "Contents" / "binary").chmod(0o644)
+            (second / "Contents" / "link").unlink()
+            (second / "Contents" / "link").symlink_to("elsewhere")
+            self.assertNotEqual(release.bundle_contents(first), release.bundle_contents(second))
+            (second / "Contents" / "link").unlink()
+            (second / "Contents" / "link").symlink_to("binary")
+            (second / "Contents" / "empty").rmdir()
+            self.assertNotEqual(release.bundle_contents(first), release.bundle_contents(second))
+
 
 class CodeCanonicalizationTests(unittest.TestCase):
     @staticmethod

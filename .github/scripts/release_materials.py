@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -311,6 +312,44 @@ def install_windows(bundle, signed, evidence, original_evidence, signing_evidenc
         raise ValueError("Installed Windows binary differs from signing evidence")
 
 
+def bundle_contents(bundle):
+    if bundle.is_symlink() or not bundle.is_dir():
+        raise ValueError("Expected a plugin bundle directory")
+    result = {}
+    for path in sorted(bundle.rglob("*")):
+        name = path.relative_to(bundle).as_posix()
+        mode = path.lstat().st_mode
+        if stat.S_ISLNK(mode):
+            result[name] = ("symlink", os.readlink(path))
+        elif stat.S_ISDIR(mode):
+            result[name] = ("directory", stat.S_IMODE(mode))
+        elif stat.S_ISREG(mode):
+            result[name] = ("file", stat.S_IMODE(mode), digest(path))
+        else:
+            raise ValueError("Unexpected special file in plugin bundle")
+    return result
+
+
+def compare_containers(zip, dmg):
+    with tempfile.TemporaryDirectory(prefix="release-containers-") as directory:
+        root = Path(directory)
+        extracted, mounted = root / "zip", root / "dmg"
+        extracted.mkdir()
+        mounted.mkdir()
+        subprocess.run(["ditto", "-x", "-k", str(zip.resolve()), str(extracted)], check=True)
+        subprocess.run(["hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen",
+                        "-mountpoint", str(mounted), str(dmg.resolve())], check=True,
+                       stdout=subprocess.DEVNULL)
+        try:
+            if ({p.name for p in extracted.iterdir()} != {"cURL.bundle"}
+                    or {p.name for p in mounted.iterdir()} != {"cURL.bundle"}
+                    or bundle_contents(extracted / "cURL.bundle") !=
+                       bundle_contents(mounted / "cURL.bundle")):
+                raise ValueError("ZIP and DMG do not contain identical plugin bundles")
+        finally:
+            subprocess.run(["hdiutil", "detach", str(mounted)], check=True, stdout=subprocess.DEVNULL)
+
+
 def rebind(unsigned, signed, evidence, output):
     record = json.loads(evidence.read_text())
     if record["target"] != "macos-universal" or record["binarySha256"] != digest(unsigned):
@@ -445,6 +484,9 @@ def main():
     for name in ("bundle", "signed", "evidence", "original-evidence", "signing-evidence",
                  "receipt-output"):
         windows.add_argument("--" + name, type=Path, required=True)
+    comparison = commands.add_parser("compare-containers")
+    comparison.add_argument("--zip", type=Path, required=True)
+    comparison.add_argument("--dmg", type=Path, required=True)
     final = commands.add_parser("finalize")
     for name in ("source", "output"):
         final.add_argument("--" + name, type=Path, required=True)
@@ -454,6 +496,7 @@ def main():
     options = vars(args)
     command = options.pop("command")
     {"prepare": prepare, "rebind": rebind, "install-windows": install_windows,
+     "compare-containers": compare_containers,
      "finalize": finalize}[command](**options)
 
 
