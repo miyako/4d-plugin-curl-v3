@@ -256,7 +256,7 @@ def rebind_windows(unsigned, signed, evidence, signing_evidence, thumbprint, out
     )
     env = {**os.environ, "CURL_SIGNED_BINARY": str(signed.resolve())}
     verified = subprocess.check_output(
-        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+        ["pwsh", "-NoProfile", "-NonInteractive", "-Command", command],
         env=env, text=True).strip()
     if verified.casefold() != thumbprint.casefold():
         raise ValueError("Windows Authenticode signer differs from verified signing evidence")

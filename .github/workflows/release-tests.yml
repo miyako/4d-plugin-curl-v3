@@ -30,3 +30,14 @@ jobs:
         run: |
           python -m unittest discover -s .github/scripts -p 'test_*.py'
           python .github/scripts/release_version.py read
+
+  windows-authenticode:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Verify nested PowerShell can load Authenticode
+        shell: pwsh
+        run: |
+          python -c 'import subprocess; subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command", r"$ErrorActionPreference = ''Stop''; $s = Get-AuthenticodeSignature -LiteralPath $env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe; if ($s.Status -ne ''Valid'') { throw $s.StatusMessage }"], check=True)'
