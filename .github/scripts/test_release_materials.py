@@ -168,9 +168,10 @@ class WindowsBindingTests(unittest.TestCase):
         self.central.write_text('{"sameRun":true}')
 
     def test_derivation_keeps_original_provenance(self):
-        with patch.object(release.subprocess, "check_output", return_value="a" * 40):
+        with patch.object(release.subprocess, "check_output", return_value="a" * 40) as check:
             derived = release.rebind_windows(self.unsigned, self.signed, self.evidence,
                                              self.central, "A" * 40, self.output)
+        self.assertEqual(check.call_args.args[0][0], "pwsh")
         self.assertEqual(json.loads(self.evidence.read_text()), self.record)
         self.assertEqual(derived["externalArchiveEvidence"], self.record["externalArchiveEvidence"])
         self.assertEqual(derived["binarySha256"], release.digest(self.signed))
