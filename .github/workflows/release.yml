@@ -38,6 +38,8 @@ jobs:
         run: python3 .github/scripts/release_version.py preflight --sha "$GITHUB_SHA" --ref "$GITHUB_REF"
       - name: Validate canary checkout and source version
         if: ${{ inputs.windows-signing-canary }}
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
         run: |
           python3 -c 'import sys; sys.path.insert(0, ".github/scripts"); import release_version as r; import os; r.branch_ref(os.environ["GITHUB_REF"]); r.verify_checkout(os.environ["GITHUB_SHA"]); print(r.source_version())'
 
