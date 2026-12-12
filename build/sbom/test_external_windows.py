@@ -80,6 +80,22 @@ class ExternalTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "changed"):
                 external.collect(trace, before, binary)
 
+    def test_signed_binary_retains_original_external_archive_binding(self):
+        with tempfile.TemporaryDirectory() as name:
+            _, _, _, _, record = self.fixture(Path(name))
+            original = record["binarySha256"]
+            record["binarySha256"] = "signed"
+            record["codeSigningEvidence"] = {
+                "evidenceType": "verified-authenticode-derived-binary-binding",
+                "signedBinarySha256": "signed", "originalUnsignedBinarySha256": original}
+            _, coverage = external.dependencies(record, "windows-x86_64")
+            self.assertEqual(coverage["namedStaticLibraryArchives"], 1)
+            for field in ("signedBinarySha256", "originalUnsignedBinarySha256"):
+                changed = copy.deepcopy(record)
+                changed["codeSigningEvidence"][field] = "wrong"
+                with self.assertRaises(ValueError):
+                    external.dependencies(changed, "windows-x86_64")
+
     def test_standard_packages_and_edges_without_invented_versions_or_licenses(self):
         with tempfile.TemporaryDirectory() as name:
             _, _, _, _, record = self.fixture(Path(name))

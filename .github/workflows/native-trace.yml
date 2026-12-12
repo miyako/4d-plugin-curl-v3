@@ -292,12 +292,19 @@ jobs:
                   os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_REF_NAME"], "providers", contains)
           (root / "candidate-source-acquisition.json").write_text(json.dumps(records, indent=2))
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: ${{ inputs.native-candidate-plugin-only && inputs.native-materials-provider-run != '' }}
+        if: ${{ inputs.native-candidate-plugin-only && inputs.native-materials-provider-run != '' && runner.os == 'macOS' }}
         with:
           run-id: ${{ inputs.native-materials-provider-run }}
           github-token: ${{ github.token }}
-          pattern: isolated-provider-materials-${{ runner.os == 'Windows' && 'windows-x86_64' || 'macos-*' }}
+          pattern: isolated-provider-materials-macos-*
           path: ${{ runner.temp }}/candidate-provider-materials
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ inputs.native-candidate-plugin-only && inputs.native-materials-provider-run != '' && runner.os == 'Windows' }}
+        with:
+          run-id: ${{ inputs.native-materials-provider-run }}
+          github-token: ${{ github.token }}
+          name: isolated-provider-materials-windows-x86_64
+          path: ${{ runner.temp }}/candidate-provider-materials/isolated-provider-materials-windows-x86_64
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: ${{ inputs.native-candidate-plugin-only }}
         with:
