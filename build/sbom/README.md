@@ -59,6 +59,13 @@ Windows records its PE binary hash. CycloneDX also exposes `release:target`
 properties. SPDX stores the same structured evidence as JSON in package
 descriptions.
 
+For production releases, Windows evidence is derived from the measured
+unsigned build only after the central signing result and Authenticode
+signature are verified. The release source kit retains the central signing
+receipt and binds the signed PE to the original build evidence. ZIP and DMG
+bundle contents are compared after notarization and stapling. This does not
+establish that a signed plugin has been loaded by a 4D host.
+
 ## Evidence and limits
 
 This is deliberately **partial**, not a completeness or vulnerability-free

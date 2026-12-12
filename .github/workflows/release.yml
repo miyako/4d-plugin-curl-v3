@@ -55,7 +55,6 @@ jobs:
       native-materials-provider-run: '43330282753'
 
   stage-windows-canary:
-    if: ${{ inputs.windows-signing-canary }}
     needs: source-native
     runs-on: ubuntu-latest
     outputs:
@@ -77,7 +76,6 @@ jobs:
           if-no-files-found: error
 
   sign-windows-canary:
-    if: ${{ inputs.windows-signing-canary }}
     needs: stage-windows-canary
     permissions:
       contents: read
@@ -89,9 +87,11 @@ jobs:
       unsigned-artifact-digest: ${{ needs.stage-windows-canary.outputs.artifact-digest }}
 
   verify-windows-canary:
-    if: ${{ inputs.windows-signing-canary }}
     needs: [stage-windows-canary, sign-windows-canary]
     runs-on: windows-2022
+    outputs:
+      artifact-id: ${{ steps.verified-upload.outputs.artifact-id }}
+      artifact-digest: ${{ steps.verified-upload.outputs.artifact-digest }}
     permissions:
       contents: read
       actions: read
@@ -122,10 +122,24 @@ jobs:
           SIGNED_ARTIFACT_ID: ${{ needs.sign-windows-canary.outputs.signed-artifact-id }}
           SIGNED_ARTIFACT_DIGEST: ${{ needs.sign-windows-canary.outputs.signed-artifact-digest }}
         run: python .github/scripts/verify_windows_canary.py
+      - name: Prepare verified Windows release input
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Path verified-windows | Out-Null
+          Copy-Item -LiteralPath 'signed-result/signed/cURL.4DX' -Destination 'verified-windows/cURL.4DX'
+          Copy-Item -LiteralPath 'signed-result/evidence.json' -Destination 'verified-windows/signing-evidence.json'
+          Copy-Item -LiteralPath "$env:RUNNER_TEMP/signed-windows-build-evidence.json" -Destination 'verified-windows/build-evidence.json'
+      - id: verified-upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: verified-windows-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: verified-windows/
+          if-no-files-found: error
   build-macos:
     if: ${{ !inputs.windows-signing-canary }}
     name: Bind source materials, sign, notarize and package
-    needs: [version, source-native]
+    needs: [version, source-native, verify-windows-canary]
     runs-on: macos-latest
     permissions:
       contents: read
@@ -146,6 +160,17 @@ jobs:
         with:
           pattern: isolated-selected-plugin-delivery-*
           path: release-inputs
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.verify-windows-canary.outputs.artifact-id }}
+          path: verified-windows
+          merge-multiple: true
+      - name: Verify same-run Windows signing handoff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFIED_ARTIFACT_ID: ${{ needs.verify-windows-canary.outputs.artifact-id }}
+          VERIFIED_ARTIFACT_DIGEST: ${{ needs.verify-windows-canary.outputs.artifact-digest }}
+        run: python .github/scripts/verify_windows_handoff.py verified-windows
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           run-id: '43330282753'
@@ -160,6 +185,12 @@ jobs:
             --output "$RUNNER_TEMP/release-materials"
           BUNDLE="$PWD/release-inputs/unsigned-native-build-macOS/test/Plugins/cURL.bundle"
           cp "$BUNDLE/Contents/MacOS/cURL" "$RUNNER_TEMP/unsigned-cURL"
+          python .github/scripts/release_materials.py install-windows \
+            --bundle "$BUNDLE" --signed verified-windows/cURL.4DX \
+            --evidence verified-windows/build-evidence.json \
+            --original-evidence release-inputs/unsigned-native-build-Windows/native-trace/build-evidence.json \
+            --signing-evidence verified-windows/signing-evidence.json \
+            --receipt-output "$RUNNER_TEMP/release-materials/release/windows-signing-evidence.json"
           echo "BUNDLE_PATH=$BUNDLE" >> "$GITHUB_ENV"
 
       - name: import Developer ID certificate
@@ -208,10 +239,13 @@ jobs:
           ZIP_PATH="${PRODUCT_NAME}-${RELEASE_VERSION}.zip"
           DMG_PATH="${PRODUCT_NAME}-${RELEASE_VERSION}.dmg"
           ditto -c -k --keepParent "$BUNDLE_PATH" "$ZIP_PATH"
-          hdiutil create -format UDBZ -volname "$PRODUCT_NAME" -srcfolder "$BUNDLE_PATH" "$DMG_PATH"
+          mkdir "$RUNNER_TEMP/dmg-content"
+          ditto "$BUNDLE_PATH" "$RUNNER_TEMP/dmg-content/cURL.bundle"
+          hdiutil create -format UDBZ -volname "$PRODUCT_NAME" -srcfolder "$RUNNER_TEMP/dmg-content" "$DMG_PATH"
           xcrun notarytool submit "$ZIP_PATH" --keychain-profile "notarytool-profile" --keychain "$KEYCHAIN_PATH" --wait
           xcrun notarytool submit "$DMG_PATH" --keychain-profile "notarytool-profile" --keychain "$KEYCHAIN_PATH" --wait
           xcrun stapler staple "$DMG_PATH"
+          python .github/scripts/release_materials.py compare-containers --zip "$ZIP_PATH" --dmg "$DMG_PATH"
           echo "ZIP_PATH=$ZIP_PATH" >> "$GITHUB_ENV"
           echo "DMG_PATH=$DMG_PATH" >> "$GITHUB_ENV"
       - name: generate and validate final SBOMs and complete release source delivery
@@ -222,7 +256,7 @@ jobs:
           python -m pip install -q -r build/sbom/requirements.txt
           python build/sbom/generate.py generate --version "$RELEASE_VERSION" --output sbom \
             --evidence "$RUNNER_TEMP/signed-build-evidence.json" \
-            --evidence release-inputs/unsigned-native-build-Windows/native-trace/build-evidence.json \
+            --evidence verified-windows/build-evidence.json \
             "$ZIP_PATH" "$DMG_PATH"
           python build/sbom/validate.py --version "$RELEASE_VERSION" --output sbom \
             --schema-dir "$RUNNER_TEMP/sbom-schemas" "$ZIP_PATH" "$DMG_PATH"
