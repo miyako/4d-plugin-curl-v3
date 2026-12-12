@@ -72,6 +72,12 @@ class SigningBindingTests(unittest.TestCase):
 
 
 class ReleasePipelineTests(unittest.TestCase):
+    def test_windows_single_provider_download_retains_expected_directory(self):
+        workflow = (release.ROOT / ".github/workflows/native-trace.yml").read_text()
+        self.assertIn("name: isolated-provider-materials-windows-x86_64\n"
+                      "          path: ${{ runner.temp }}/candidate-provider-materials/"
+                      "isolated-provider-materials-windows-x86_64", workflow)
+
     def test_release_uses_read_only_source_build_and_verified_source_delivery(self):
         workflow = (release.ROOT / ".github/workflows/release.yml").read_text()
         source = workflow.split("  source-native:", 1)[1].split("  build-macos:", 1)[0]
