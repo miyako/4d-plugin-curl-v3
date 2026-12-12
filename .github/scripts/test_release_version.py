@@ -235,9 +235,9 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("name: Build\n", build)
         self.assertNotIn("inputs.tag", build)
         self.assertNotIn("  push:", build)
-        self.assertNotIn("inputs:", build)
+        self.assertIn("windows-signing-canary:", build)
         self.assertIn('preflight --sha "$GITHUB_SHA" --ref "$GITHUB_REF"', build)
-        self.assertEqual(build.count("ref: ${{ github.sha }}"), 3)
+        self.assertEqual(build.count("ref: ${{ github.sha }}"), 4)
         source = build.split("  source-native:", 1)[1].split("  build-macos:", 1)[0]
         self.assertIn("needs: version", source)
         self.assertIn("uses: ./.github/workflows/native-trace.yml", source)
@@ -254,8 +254,13 @@ class WorkflowContractTests(unittest.TestCase):
         build = (root / ".github/workflows/release.yml").read_text()
         native, publish = build.split("\n  publish:\n")
         self.assertIn("permissions:\n  contents: read", native)
-        self.assertNotIn("id-token: write", native)
+        signer = native.split("  sign-windows-canary:", 1)[1].split("  verify-windows-canary:", 1)[0]
+        self.assertIn("id-token: write", signer)
+        self.assertNotIn("id-token: write", native.replace(signer, ""))
         self.assertNotIn("attestations: write", native)
+        self.assertIn("if: ${{ !inputs.windows-signing-canary }}", publish)
+        self.assertIn("if: ${{ !inputs.windows-signing-canary }}",
+                      native.split("  build-macos:", 1)[1])
         self.assertLess(native.index("xcrun stapler staple"), native.index("generate and validate"))
         self.assertLess(native.index("generate and validate"), native.index("name: finalized-release"))
         self.assertIn("needs: [version, build-macos]", publish)

@@ -4,6 +4,11 @@ name: Build
 
 on:
   workflow_dispatch:
+    inputs:
+      windows-signing-canary:
+        description: 'Nonpublishing Windows signing canary (requires central enrollment)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -26,10 +31,15 @@ jobs:
           ref: ${{ github.sha }}
       - id: set
         name: Validate source version and publication before native work
+        if: ${{ !inputs.windows-signing-canary }}
         env:
           GH_TOKEN: ${{ github.token }}
           PYTHONDONTWRITEBYTECODE: '1'
         run: python3 .github/scripts/release_version.py preflight --sha "$GITHUB_SHA" --ref "$GITHUB_REF"
+      - name: Validate canary checkout and source version
+        if: ${{ inputs.windows-signing-canary }}
+        run: |
+          python3 -c 'import sys; sys.path.insert(0, ".github/scripts"); import release_version as r; import os; r.branch_ref(os.environ["GITHUB_REF"]); r.verify_checkout(os.environ["GITHUB_SHA"]); print(r.source_version())'
 
   source-native:
     needs: version
@@ -42,7 +52,87 @@ jobs:
       native-candidate-inventory-run: '43302769645'
       native-materials-provider-run: '43330282753'
 
+  stage-windows-canary:
+    if: ${{ inputs.windows-signing-canary }}
+    needs: source-native
+    runs-on: ubuntu-latest
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      artifact-digest: ${{ steps.upload.outputs.artifact-digest }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-native-build-Windows
+          path: native-input
+      - name: Verify measured Windows input
+        run: |
+          python3 -c 'import hashlib,json,os,pathlib; p=pathlib.Path("native-input"); b=p/"test/Plugins/cURL.bundle/Contents/Windows64/cURL.4DX"; e=json.loads((p/"native-trace/build-evidence.json").read_text()); assert e["target"] == "windows-x86_64" and e["sourceCommit"] == os.environ["GITHUB_SHA"] and e["binarySha256"] == hashlib.sha256(b.read_bytes()).hexdigest()'
+      - id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
+          path: native-input/test/Plugins/cURL.bundle/Contents/Windows64/cURL.4DX
+          if-no-files-found: error
+
+  sign-windows-canary:
+    if: ${{ inputs.windows-signing-canary }}
+    needs: stage-windows-canary
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    uses: miyako/4d-windows-signing/.github/workflows/sign-windows.yml@64b109de5473650452815bffe045dc2006abfaf4
+    with:
+      unsigned-artifact-id: ${{ needs.stage-windows-canary.outputs.artifact-id }}
+      unsigned-artifact-digest: ${{ needs.stage-windows-canary.outputs.artifact-digest }}
+
+  verify-windows-canary:
+    if: ${{ inputs.windows-signing-canary }}
+    needs: [stage-windows-canary, sign-windows-canary]
+    runs-on: windows-2022
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-native-build-Windows
+          path: native-input
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.sign-windows-canary.outputs.signed-artifact-id }}
+          path: signed-result
+          merge-multiple: true
+      - name: Verify signing evidence and measured PE binding
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY_ID: ${{ github.repository_id }}
+          GITHUB_REPOSITORY_OWNER_ID: ${{ github.repository_owner_id }}
+          UNSIGNED_ARTIFACT_ID: ${{ needs.stage-windows-canary.outputs.artifact-id }}
+          UNSIGNED_ARTIFACT_DIGEST: ${{ needs.stage-windows-canary.outputs.artifact-digest }}
+          SIGNED_ARTIFACT_ID: ${{ needs.sign-windows-canary.outputs.signed-artifact-id }}
+          SIGNED_ARTIFACT_DIGEST: ${{ needs.sign-windows-canary.outputs.signed-artifact-digest }}
+        run: python .github/scripts/verify_windows_canary.py
+      - name: Independently verify Windows Authenticode
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $signature = Get-AuthenticodeSignature -LiteralPath 'signed-result/signed/cURL.4DX'
+          $evidence = Get-Content -Raw 'signed-result/evidence.json' | ConvertFrom-Json
+          if ($signature.Status -ne 'Valid' -or !$signature.SignerCertificate -or !$signature.TimeStamperCertificate -or
+              $signature.SignerCertificate.Thumbprint -ne $evidence.files[0].signature.signer_thumbprint) {
+            throw 'Windows Authenticode validation or signer identity failed'
+          }
+
   build-macos:
+    if: ${{ !inputs.windows-signing-canary }}
     name: Bind source materials, sign, notarize and package
     needs: [version, source-native]
     runs-on: macos-latest
@@ -171,6 +261,7 @@ jobs:
           if-no-files-found: warn
 
   publish:
+    if: ${{ !inputs.windows-signing-canary }}
     name: Attest and publish finalized release
     needs: [version, build-macos]
     runs-on: ubuntu-latest

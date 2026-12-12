@@ -108,6 +108,44 @@ class CodeCanonicalizationTests(unittest.TestCase):
                 release.canonical_code(invalid, invalid)
 
 
+class WindowsSignatureComparisonTests(unittest.TestCase):
+    @staticmethod
+    def images():
+        unsigned = bytearray(257)
+        unsigned[:2] = b"MZ"
+        struct.pack_into("<I", unsigned, 0x3c, 64)
+        unsigned[64:68] = b"PE\0\0"
+        struct.pack_into("<H", unsigned, 68, 0x8664)
+        struct.pack_into("<H", unsigned, 84, 152)
+        struct.pack_into("<H", unsigned, 88, 0x20b)
+        struct.pack_into("<I", unsigned, 196, 16)
+        unsigned[-1] = 42
+        signed = bytearray(unsigned)
+        struct.pack_into("<I", signed, 152, 123)
+        struct.pack_into("<II", signed, 232, 264, 16)
+        signed.extend(b"\0" * 7 + struct.pack("<IHH", 12, 0x200, 2) + b"cert" + b"\0" * 4)
+        return bytes(unsigned), bytes(signed)
+
+    def test_only_checksum_and_appended_signature_are_excluded(self):
+        unsigned, signed = self.images()
+        self.assertEqual(len(release.compare_windows_signature(unsigned, signed)), 64)
+        for offset in (10, 256):
+            changed = bytearray(signed)
+            changed[offset] ^= 1
+            with self.assertRaisesRegex(ValueError, "outside the signature"):
+                release.compare_windows_signature(unsigned, changed)
+
+    def test_invalid_certificates_and_signed_input_are_rejected(self):
+        unsigned, signed = self.images()
+        for changed in (signed[:-1], signed + b"extra",
+                        signed[:264] + struct.pack("<I", 32) + signed[268:],
+                        signed[:263] + b"x" + signed[264:]):
+            with self.assertRaises(ValueError):
+                release.compare_windows_signature(unsigned, changed)
+        with self.assertRaisesRegex(ValueError, "already has"):
+            release.compare_windows_signature(signed, signed)
+
+
 class FinalSourceBindingTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()

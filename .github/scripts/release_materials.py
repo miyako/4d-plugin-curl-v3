@@ -191,6 +191,52 @@ def canonical_code(normalized, original):
     return generate.sha256(data)
 
 
+def compare_windows_signature(unsigned, signed):
+    """Compare PE bytes; this does not verify the Authenticode signature."""
+    def fields(data):
+        if len(data) < 64 or data[:2] != b"MZ":
+            raise ValueError("Invalid PE DOS header")
+        pe = struct.unpack_from("<I", data, 0x3c)[0]
+        if pe < 64 or pe + 24 > len(data) or data[pe:pe + 4] != b"PE\0\0":
+            raise ValueError("Invalid PE header")
+        machine, = struct.unpack_from("<H", data, pe + 4)
+        size, = struct.unpack_from("<H", data, pe + 20)
+        optional = pe + 24
+        if (machine != 0x8664 or size < 152 or optional + size > len(data)
+                or struct.unpack_from("<H", data, optional)[0] != 0x20b
+                or struct.unpack_from("<I", data, optional + 108)[0] < 5):
+            raise ValueError("Expected complete Windows x64 PE32+ header")
+        return optional + 64, optional + 144
+
+    checksum, security = fields(unsigned)
+    if fields(signed) != (checksum, security):
+        raise ValueError("PE header layout changed during signing")
+    if struct.unpack_from("<II", unsigned, security) != (0, 0):
+        raise ValueError("Original PE already has a certificate table")
+    offset, size = struct.unpack_from("<II", signed, security)
+    padding = (-len(unsigned)) % 8
+    if (offset != len(unsigned) + padding or size < 8 or size % 8
+            or offset + size != len(signed)
+            or signed[len(unsigned):offset] != b"\0" * padding):
+        raise ValueError("Invalid appended PE certificate table")
+    cursor = offset
+    while cursor < len(signed):
+        length, revision, kind = struct.unpack_from("<IHH", signed, cursor)
+        if (length <= 8 or revision != 0x200 or kind != 2
+                or cursor + ((length + 7) & ~7) > len(signed)
+                or any(signed[cursor + length:cursor + ((length + 7) & ~7)])):
+            raise ValueError("Invalid PE certificate entry")
+        cursor += (length + 7) & ~7
+    original = bytearray(unsigned)
+    result = bytearray(signed[:len(unsigned)])
+    for data in (original, result):
+        data[checksum:checksum + 4] = b"\0" * 4
+        data[security:security + 8] = b"\0" * 8
+    if original != result:
+        raise ValueError("Windows signing changed bytes outside the signature fields")
+    return generate.sha256(original)
+
+
 def rebind(unsigned, signed, evidence, output):
     record = json.loads(evidence.read_text())
     if record["target"] != "macos-universal" or record["binarySha256"] != digest(unsigned):
