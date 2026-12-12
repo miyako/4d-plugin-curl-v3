@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -225,6 +226,28 @@ class BranchBumpTests(unittest.TestCase):
                 self.sha, "refs/heads/selected", "owner/repo"), "1.2.3")
             publication.assert_called_once_with("owner/repo", "v1.2.3", self.sha)
             self.assertEqual(release.run("git", "status", "--porcelain"), "")
+
+    def test_canary_preflight_preserves_clean_checkout_and_rejects_dirty_checkout(self):
+        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/release.yml").read_text()
+        step = workflow.split("      - name: Validate canary checkout and source version\n", 1)[1]
+        step = step.split("\n  source-native:", 1)[0]
+        self.assertIn("PYTHONDONTWRITEBYTECODE: '1'", step)
+        command = next(line.strip() for line in step.splitlines() if line.strip().startswith("python3 -c "))
+        scripts = self.repo / ".github/scripts"
+        scripts.mkdir(parents=True)
+        shutil.copyfile(Path(release.__file__), scripts / "release_version.py")
+        with working_directory(self.repo):
+            release.run("git", "add", ".github/scripts/release_version.py")
+            release.run("git", "commit", "-qm", "Add release preflight")
+            sha = release.run("git", "rev-parse", "HEAD")
+            env = {**os.environ, "GITHUB_REF": "refs/heads/selected", "GITHUB_SHA": sha,
+                   "PYTHONDONTWRITEBYTECODE": "1"}
+            subprocess.run(command, shell=True, check=True, env=env, capture_output=True)
+            self.assertEqual(release.run("git", "status", "--porcelain"), "")
+            (self.repo / "untracked").write_text("dirty")
+            result = subprocess.run(command, shell=True, env=env, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Selected checkout must be clean", result.stderr)
 
 
 class WorkflowContractTests(unittest.TestCase):
