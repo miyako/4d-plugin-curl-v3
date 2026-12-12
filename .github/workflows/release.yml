@@ -120,17 +120,6 @@ jobs:
           SIGNED_ARTIFACT_ID: ${{ needs.sign-windows-canary.outputs.signed-artifact-id }}
           SIGNED_ARTIFACT_DIGEST: ${{ needs.sign-windows-canary.outputs.signed-artifact-digest }}
         run: python .github/scripts/verify_windows_canary.py
-      - name: Independently verify Windows Authenticode
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $signature = Get-AuthenticodeSignature -LiteralPath 'signed-result/signed/cURL.4DX'
-          $evidence = Get-Content -Raw 'signed-result/evidence.json' | ConvertFrom-Json
-          if ($signature.Status -ne 'Valid' -or !$signature.SignerCertificate -or !$signature.TimeStamperCertificate -or
-              $signature.SignerCertificate.Thumbprint -ne $evidence.files[0].signature.signer_thumbprint) {
-            throw 'Windows Authenticode validation or signer identity failed'
-          }
-
   build-macos:
     if: ${{ !inputs.windows-signing-canary }}
     name: Bind source materials, sign, notarize and package

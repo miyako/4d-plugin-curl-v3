@@ -146,6 +146,66 @@ class WindowsSignatureComparisonTests(unittest.TestCase):
             release.compare_windows_signature(signed, signed)
 
 
+class WindowsBindingTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        root = Path(self.temporary.name)
+        self.unsigned, self.signed = root / "unsigned", root / "signed"
+        before, after = WindowsSignatureComparisonTests.images()
+        self.unsigned.write_bytes(before)
+        self.signed.write_bytes(after)
+        self.evidence, self.central, self.output = root / "build.json", root / "central.json", root / "derived.json"
+        self.record = {"target": "windows-x86_64", "binarySha256": release.digest(self.unsigned),
+                       "externalArchiveEvidence": {"binarySha256": release.digest(self.unsigned)}}
+        self.evidence.write_text(json.dumps(self.record))
+        self.central.write_text('{"sameRun":true}')
+
+    def test_derivation_keeps_original_provenance(self):
+        with patch.object(release.subprocess, "check_output", return_value="a" * 40):
+            derived = release.rebind_windows(self.unsigned, self.signed, self.evidence,
+                                             self.central, "A" * 40, self.output)
+        self.assertEqual(json.loads(self.evidence.read_text()), self.record)
+        self.assertEqual(derived["externalArchiveEvidence"], self.record["externalArchiveEvidence"])
+        self.assertEqual(derived["binarySha256"], release.digest(self.signed))
+        self.assertEqual(derived["codeSigningEvidence"]["originalUnsignedEvidenceSha256"],
+                         release.digest(self.evidence))
+
+    def test_wrong_signer_and_modified_binary_are_rejected(self):
+        with patch.object(release.subprocess, "check_output", return_value="b" * 40):
+            with self.assertRaisesRegex(ValueError, "signer differs"):
+                release.rebind_windows(self.unsigned, self.signed, self.evidence,
+                                       self.central, "a" * 40, self.output)
+        data = bytearray(self.signed.read_bytes())
+        data[256] ^= 1
+        self.signed.write_bytes(data)
+        with patch.object(release.subprocess, "check_output") as check:
+            with self.assertRaisesRegex(ValueError, "outside the signature"):
+                release.rebind_windows(self.unsigned, self.signed, self.evidence,
+                                       self.central, "a" * 40, self.output)
+            check.assert_not_called()
+        self.assertFalse(self.output.exists())
+
+    def test_install_checks_source_and_signing_evidence_before_replacing_binary(self):
+        bundle = self.output.parent / "cURL.bundle"
+        destination = bundle / "Contents/Windows64/cURL.4DX"
+        destination.parent.mkdir(parents=True)
+        destination.write_bytes(self.unsigned.read_bytes())
+        with patch.object(release.subprocess, "check_output", return_value="a" * 40):
+            release.rebind_windows(self.unsigned, self.signed, self.evidence,
+                                   self.central, "a" * 40, self.output)
+        receipt = self.output.parent / "windows-signing-evidence.json"
+        self.central.write_text("changed")
+        with self.assertRaisesRegex(ValueError, "measured release bundle"):
+            release.install_windows(bundle, self.signed, self.output, self.evidence, self.central, receipt)
+        self.assertEqual(destination.read_bytes(), self.unsigned.read_bytes())
+        self.assertFalse(receipt.exists())
+        self.central.write_text('{"sameRun":true}')
+        release.install_windows(bundle, self.signed, self.output, self.evidence, self.central, receipt)
+        self.assertEqual(destination.read_bytes(), self.signed.read_bytes())
+        self.assertEqual(receipt.read_bytes(), self.central.read_bytes())
+
+
 class FinalSourceBindingTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -158,6 +218,7 @@ class FinalSourceBindingTests(unittest.TestCase):
         original_win = {"binarySha256": "windows", "selectedArchives": ["same"]}
         original_file = self.source.parent / "original-build-evidence-macos-universal.json"
         original_file.write_text(json.dumps(original_mac))
+        (self.source.parent / "original-build-evidence-windows-x86_64.json").write_text(json.dumps(original_win))
         signed = {**original_mac, "binarySha256": "after", "codeSigningEvidence": {
             "originalUnsignedBinarySha256": "before", "signedBinarySha256": "after",
             "originalUnsignedEvidenceSha256": release.digest(original_file)}}
@@ -202,3 +263,29 @@ class FinalSourceBindingTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "evidence changed"):
                 release.finalize(self.source, self.paths, output, "1.2.3")
         self.assertFalse(output.exists())
+
+    def test_signed_windows_source_binding_and_tampering(self):
+        original_file = self.source.parent / "original-build-evidence-windows-x86_64.json"
+        receipt = self.source.parent / "windows-signing-evidence.json"
+        receipt.write_text("central receipt")
+        for path in self.paths:
+            inventory = json.loads(path.read_text())
+            target = inventory["targets"][2]
+            target["binarySha256"] = "signed-windows"
+            target["buildEvidence"]["binarySha256"] = "signed-windows"
+            target["buildEvidence"]["codeSigningEvidence"] = {
+                "evidenceType": "verified-authenticode-derived-binary-binding",
+                "originalUnsignedBinarySha256": "windows", "signedBinarySha256": "signed-windows",
+                "originalUnsignedEvidenceSha256": release.digest(original_file),
+                "centralSigningEvidenceSha256": release.digest(receipt)}
+            path.write_text(json.dumps(inventory))
+        with patch.object(release.relink_review_delivery, "inspect"), patch.object(
+                release, "require_source_inventory"):
+            release.finalize(self.source, self.paths, self.root / "signed-sources.zip", "1.2.3")
+            for path in self.paths:
+                inventory = json.loads(path.read_text())
+                inventory["targets"][2]["buildEvidence"]["codeSigningEvidence"][
+                    "originalUnsignedBinarySha256"] = "wrong"
+                path.write_text(json.dumps(inventory))
+            with self.assertRaisesRegex(ValueError, "Signed Windows release"):
+                release.finalize(self.source, self.paths, self.root / "bad.zip", "1.2.3")

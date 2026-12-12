@@ -3,7 +3,9 @@
 import argparse
 import copy
 import json
+import os
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -237,6 +239,78 @@ def compare_windows_signature(unsigned, signed):
     return generate.sha256(original)
 
 
+def rebind_windows(unsigned, signed, evidence, signing_evidence, thumbprint, output):
+    """Derive evidence after the caller has verified the central signing artifact."""
+    record = json.loads(evidence.read_text())
+    if record["target"] != "windows-x86_64" or record["binarySha256"] != digest(unsigned):
+        raise ValueError("Original Windows build-evidence binding changed")
+    if not re.fullmatch(r"[a-fA-F0-9]{40,64}", thumbprint):
+        raise ValueError("Invalid expected signer thumbprint")
+    canonical = compare_windows_signature(unsigned.read_bytes(), signed.read_bytes())
+    command = (
+        "$ErrorActionPreference = 'Stop'; "
+        "$s = Get-AuthenticodeSignature -LiteralPath $env:CURL_SIGNED_BINARY; "
+        "if ($s.Status -ne 'Valid' -or !$s.SignerCertificate -or !$s.TimeStamperCertificate) "
+        "{ throw 'Windows Authenticode validation or timestamp failed' }; "
+        "$s.SignerCertificate.Thumbprint"
+    )
+    env = {**os.environ, "CURL_SIGNED_BINARY": str(signed.resolve())}
+    verified = subprocess.check_output(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+        env=env, text=True).strip()
+    if verified.casefold() != thumbprint.casefold():
+        raise ValueError("Windows Authenticode signer differs from verified signing evidence")
+    derived = copy.deepcopy(record)
+    derived["binarySha256"] = digest(signed)
+    derived["codeSigningEvidence"] = {
+        "evidenceType": "verified-authenticode-derived-binary-binding",
+        "originalUnsignedEvidenceSha256": digest(evidence),
+        "originalUnsignedBinarySha256": digest(unsigned),
+        "signedBinarySha256": digest(signed),
+        "centralSigningEvidenceSha256": digest(signing_evidence),
+        "signerThumbprint": verified,
+        "canonicalPeSha256": canonical,
+        "bindingScriptNormalizedSha256": generate.sha256(
+            Path(__file__).read_bytes().replace(b"\r\n", b"\n")),
+        "scope": "Original producer/build records are unchanged. Only the PE checksum, "
+                 "certificate directory, alignment padding and appended certificate table "
+                 "are excluded from the byte comparison; Windows verifies Authenticode.",
+    }
+    write_json(output, derived)
+    return derived
+
+
+def install_windows(bundle, signed, evidence, original_evidence, signing_evidence, receipt_output):
+    """Install a verified signed PE into a previously measured release bundle."""
+    destination = bundle / "Contents/Windows64/cURL.4DX"
+    original = json.loads(original_evidence.read_text())
+    derived = json.loads(evidence.read_text())
+    restored = copy.deepcopy(derived)
+    signing = restored.pop("codeSigningEvidence")
+    restored["binarySha256"] = original["binarySha256"]
+    if (original["target"] != "windows-x86_64" or restored != original
+            or signing["evidenceType"] != "verified-authenticode-derived-binary-binding"
+            or signing["originalUnsignedEvidenceSha256"] != digest(original_evidence)
+            or signing["centralSigningEvidenceSha256"] != digest(signing_evidence)
+            or signing["bindingScriptNormalizedSha256"] != generate.sha256(
+                Path(__file__).read_bytes().replace(b"\r\n", b"\n"))
+            or signing["originalUnsignedBinarySha256"] != digest(destination)
+            or original["binarySha256"] != digest(destination)
+            or signing["signedBinarySha256"] != digest(signed)
+            or derived["binarySha256"] != digest(signed)
+            or signing["canonicalPeSha256"] != compare_windows_signature(
+                destination.read_bytes(), signed.read_bytes())):
+        raise ValueError("Signed Windows input does not match the measured release bundle")
+    if receipt_output.exists():
+        raise ValueError("Windows signing evidence output already exists")
+    shutil.copyfile(signing_evidence, receipt_output)
+    if digest(receipt_output) != signing["centralSigningEvidenceSha256"]:
+        raise ValueError("Retained Windows signing evidence changed during copying")
+    shutil.copyfile(signed, destination)
+    if digest(destination) != derived["binarySha256"]:
+        raise ValueError("Installed Windows binary differs from signing evidence")
+
+
 def rebind(unsigned, signed, evidence, output):
     record = json.loads(evidence.read_text())
     if record["target"] != "macos-universal" or record["binarySha256"] != digest(unsigned):
@@ -297,6 +371,17 @@ def finalize(source, inventories, output, version):
                             source.parent / "original-build-evidence-macos-universal.json")):
                     raise ValueError("Signed release differs from original source-kit binding")
                 new["binarySha256"] = old["binarySha256"]
+            elif "codeSigningEvidence" in new:
+                signing = new.pop("codeSigningEvidence")
+                if (signing["evidenceType"] != "verified-authenticode-derived-binary-binding"
+                        or signing["originalUnsignedBinarySha256"] != baseline["binarySha256"]
+                        or signing["signedBinarySha256"] != target["binarySha256"]
+                        or signing["originalUnsignedEvidenceSha256"] != digest(
+                            source.parent / "original-build-evidence-windows-x86_64.json")
+                        or signing["centralSigningEvidenceSha256"] != digest(
+                            source.parent / "windows-signing-evidence.json")):
+                    raise ValueError("Signed Windows release differs from original source-kit binding")
+                new["binarySha256"] = old["binarySha256"]
             elif target["binarySha256"] != baseline["binarySha256"]:
                 raise ValueError("Windows binary changed after measured build")
             if old != new:
@@ -356,6 +441,10 @@ def main():
     signing = commands.add_parser("rebind")
     for name in ("unsigned", "signed", "evidence", "output"):
         signing.add_argument("--" + name, type=Path, required=True)
+    windows = commands.add_parser("install-windows")
+    for name in ("bundle", "signed", "evidence", "original-evidence", "signing-evidence",
+                 "receipt-output"):
+        windows.add_argument("--" + name, type=Path, required=True)
     final = commands.add_parser("finalize")
     for name in ("source", "output"):
         final.add_argument("--" + name, type=Path, required=True)
@@ -364,7 +453,8 @@ def main():
     args = parser.parse_args()
     options = vars(args)
     command = options.pop("command")
-    {"prepare": prepare, "rebind": rebind, "finalize": finalize}[command](**options)
+    {"prepare": prepare, "rebind": rebind, "install-windows": install_windows,
+     "finalize": finalize}[command](**options)
 
 
 if __name__ == "__main__":

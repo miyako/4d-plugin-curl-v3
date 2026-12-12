@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 
-from release_materials import compare_windows_signature, digest
+from release_materials import compare_windows_signature, digest, rebind_windows
 
 
 SERVICE = ("miyako/4d-windows-signing/.github/workflows/sign-windows.yml"
@@ -117,6 +117,11 @@ def main():
     if hashlib.sha256(archive).hexdigest() != sha256(env["SIGNED_ARTIFACT_DIGEST"]):
         raise ValueError("Downloaded signing artifact digest does not match")
     thumbprint = verify(Path("signed-result"), Path("native-input"), env, run, artifact)
+    rebind_windows(Path("signed-result/original/cURL.4DX"),
+                   Path("signed-result/signed/cURL.4DX"),
+                   Path("native-input/native-trace/build-evidence.json"),
+                   Path("signed-result/evidence.json"), thumbprint,
+                   Path(os.environ["RUNNER_TEMP"]) / "signed-windows-build-evidence.json")
     print(f"Verified canary evidence and PE binding; signer thumbprint: {thumbprint}")
 
 

@@ -184,9 +184,17 @@ def dependencies(record, target):
     evidence = record.get("externalArchiveEvidence")
     if not evidence:
         return [], None
+    expected_binary = record["binarySha256"]
+    signing = record.get("codeSigningEvidence")
+    if signing:
+        if (signing.get("evidenceType") != "verified-authenticode-derived-binary-binding"
+                or signing.get("signedBinarySha256") != expected_binary
+                or not signing.get("originalUnsignedBinarySha256")):
+            raise ValueError("Invalid signed Windows build-evidence binding")
+        expected_binary = signing["originalUnsignedBinarySha256"]
     if (target != "windows-x86_64" or evidence.get("target") != target
             or evidence.get("schemaVersion") != 1 or evidence.get("coveragePolicy") != POLICY
-            or evidence.get("binarySha256") != record["binarySha256"]):
+            or evidence.get("binarySha256") != expected_binary):
         raise ValueError("External archive evidence is not bound to this binary/target")
     snapshot = evidence["preLinkSnapshot"]
     if (evidence["preLinkSnapshotSha256"] != digest(json.dumps(snapshot, sort_keys=True).encode())
