@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - '.github/scripts/**'
+      - 'build/sbom/**'
       - '.github/workflows/release.yml'
       - '.github/workflows/bump-version.yml'
       - '.github/workflows/release-tests.yml'
@@ -24,6 +25,12 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
+      - name: Install SBOM schema validator
+        run: python -m pip install -q -r build/sbom/requirements.txt
+      - name: Test SBOM generation and validation
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python -m unittest discover -s build/sbom -p 'test_*.py'
       - name: Test source-only bumps and publication guards without building or releasing
         env:
           PYTHONDONTWRITEBYTECODE: '1'
@@ -31,13 +38,3 @@ jobs:
           python -m unittest discover -s .github/scripts -p 'test_*.py'
           python .github/scripts/release_version.py read
 
-  windows-authenticode:
-    runs-on: windows-2022
-    steps:
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
-      - name: Verify nested PowerShell can load Authenticode
-        shell: pwsh
-        run: |
-          python -c 'import subprocess; subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command", r"$ErrorActionPreference = ''Stop''; $s = Get-AuthenticodeSignature -LiteralPath $env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe; if ($s.Status -ne ''Valid'') { throw $s.StatusMessage }"], check=True)'

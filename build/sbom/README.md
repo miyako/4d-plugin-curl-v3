@@ -280,21 +280,16 @@ changes are still included. The table is not an invented version delta or a
 vulnerability assessment. See [dependency/security follow-up](SECURITY-REVIEW.md)
 for the flagged libssh2/libiconv versions and remaining repository decisions.
 
-## Safe manual proof of concept
+## Tests and unsigned build checks
 
-Run **Release SBOM proof of concept** (`sbom.yml`) against an existing release
-tag, default `v4.9.6`. It only downloads the two containers, runs tests and
-validation, and uploads six JSON files as a workflow artifact
-`release-sbom-poc`. Its token has read-only repository permissions. It never
-builds, signs, creates a release or uploads/replaces release assets. The same
-path runs for relevant pull-request changes. Old releases have no contemporaneous
-build records, so this path emits binary observations only, not reconstructed
-build provenance from today's checkout.
+**Release workflow regression tests** (`release-tests.yml`) runs this
+directory's unit tests, including schema validation, for pull requests that
+touch `build/sbom/`.
 
-The separate **Unsigned native linker trace** workflow builds unsigned plugins on
+The **Unsigned native linker trace** workflow builds unsigned plugins on
 both platforms and captures real linker diagnostics without signing,
 notarization, publishing or loading the plugin. It is the safe path for
-validating current build traceability, unlike the read-only historical workflow.
+validating current build traceability.
 
 ## Refreshing the archive manifest
 
