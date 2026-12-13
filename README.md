@@ -60,8 +60,7 @@ vendored archive observations to actual linker selections, without changing
 static linking. Unknown origins and dead-strip/LTO limitations stay explicit.
 The **Unsigned native linker trace** workflow checks current builds without
 signing or publishing.
-The read-only **Release SBOM proof of concept** workflow can analyze an existing
-release without republishing it. See [usage, evidence and coverage limits](build/sbom/README.md).
+See [usage, evidence and coverage limits](build/sbom/README.md).
 Future releases include GitHub build provenance and separate ZIP/DMG SBOM
 attestations, with per-platform dependency versions in the release notes.
 Existing releases do not gain retroactive build provenance.
