@@ -69,7 +69,7 @@ jobs:
         run: |
           python3 -c 'import hashlib,json,os,pathlib; p=pathlib.Path("native-input"); b=p/"test/Plugins/cURL.bundle/Contents/Windows64/cURL.4DX"; e=json.loads((p/"native-trace/build-evidence.json").read_text()); assert e["target"] == "windows-x86_64" and e["sourceCommit"] == os.environ["GITHUB_SHA"] and e["binarySha256"] == hashlib.sha256(b.read_bytes()).hexdigest()'
       - id: upload
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
           path: native-input/test/Plugins/cURL.bundle/Contents/Windows64/cURL.4DX
@@ -131,7 +131,7 @@ jobs:
           Copy-Item -LiteralPath 'signed-result/evidence.json' -Destination 'verified-windows/signing-evidence.json'
           Copy-Item -LiteralPath "$env:RUNNER_TEMP/signed-windows-build-evidence.json" -Destination 'verified-windows/build-evidence.json'
       - id: verified-upload
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verified-windows-release-${{ github.run_id }}-${{ github.run_attempt }}
           path: verified-windows/
